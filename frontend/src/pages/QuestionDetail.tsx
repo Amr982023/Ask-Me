@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../api/client";
+import { questionsApi } from "../api";
 import type { QuestionDto } from "../types";
 import QuestionCard from "../components/QuestionCard";
 
@@ -14,7 +14,7 @@ export default function QuestionDetail() {
   useEffect(() => {
     (async () => {
       try {
-        const { data } = await api.get<QuestionDto>(`/questions/${id}`);
+        const data = await questionsApi.getById(id!);
         setQuestion(data);
       } catch {
         setNotFound(true);

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AskMe.Application.Auth;
+using AskMe.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -11,9 +12,9 @@ namespace AskMe.API.Controllers;
 [EnableRateLimiting("auth")]
 public class AuthController : ControllerBase
 {
-    private readonly AuthService _authService;
+    private readonly IAuthService _authService;
 
-    public AuthController(AuthService authService) => _authService = authService;
+    public AuthController(IAuthService authService) => _authService = authService;
 
     [HttpPost("register")]
     public async Task<ActionResult<RegisterResultDto>> Register(RegisterRequest request, CancellationToken ct)

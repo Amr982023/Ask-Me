@@ -1,35 +1,30 @@
 using AskMe.Application.Common.Exceptions;
 using AskMe.Application.Common.Interfaces;
 using AskMe.Application.Common.Models;
+using AskMe.Application.Services.Interfaces;
 using AskMe.Domain.Entities;
-using Microsoft.EntityFrameworkCore;
+using AskMe.Domain.Persistence;
 
 namespace AskMe.Application.Questions;
 
-public class QuestionService
+public class QuestionService : IQuestionService
 {
-    private readonly IApplicationDbContext _db;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IRequestContextService _requestContext;
     private readonly IFileStorageService _storage;
+    private readonly IFrontendOrigin _frontendOrigin;
 
     private const int MaxContentLength = 1000;
     private const int MaxFollowUpLength = 500;
 
-    public QuestionService(IApplicationDbContext db, IRequestContextService requestContext, IFileStorageService storage)
+    public QuestionService(IUnitOfWork unitOfWork, IRequestContextService requestContext,
+        IFileStorageService storage, IFrontendOrigin frontendOrigin)
     {
-        _db = db;
+        _unitOfWork = unitOfWork;
         _requestContext = requestContext;
         _storage = storage;
+        _frontendOrigin = frontendOrigin;
     }
-
-    // Strongly-typed projection shape shared by every query path below, so
-    // MapToDto never has to guess at property names via `dynamic`. EF Core
-    // can translate a constructor-based Select into this record directly.
-    private sealed record QuestionProjection(
-        Guid Id, string Content, bool IsAnonymous, int VoteCount, DateTime CreatedAt, bool IsVisible,
-        string? AuthorUsername, string? AuthorDisplayName, bool HasVoted,
-        Answer? Answer, Answer? ReferencedAnswer, Guid? ReferencedAnswerQuestionId,
-        string? ReferencedAnswerQuestionContent, List<QuestionFollowUp> FollowUps);
 
     public async Task<Guid> SubmitQuestionAsync(
         string targetUsername, SubmitQuestionRequest request, Guid? authenticatedUserId, CancellationToken ct = default)
@@ -41,7 +36,7 @@ public class QuestionService
             throw new ValidationException($"Question content must be {MaxContentLength} characters or fewer.");
 
         var uname = targetUsername.Trim().ToLowerInvariant();
-        var target = await _db.Users.FirstOrDefaultAsync(u => u.Username == uname, ct)
+        var target = await _unitOfWork.Users.FindByUsernameAsync(uname, ct)
             ?? throw new NotFoundException("User", targetUsername);
 
         var question = new Question
@@ -51,7 +46,7 @@ public class QuestionService
             Content = content,
             IsAnonymous = request.IsAnonymous,
         };
-        _db.Questions.Add(question);
+        _unitOfWork.Questions.Add(question);
 
         var security = new QuestionSecurityMetadata
         {
@@ -61,9 +56,9 @@ public class QuestionService
             UserAgent = _requestContext.UserAgent,
             AuthenticatedUserId = authenticatedUserId,
         };
-        _db.QuestionSecurityMetadata.Add(security);
+        _unitOfWork.QuestionSecurityMetadata.Add(security);
 
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
         return question.Id;
     }
 
@@ -74,63 +69,19 @@ public class QuestionService
         pageSize = pageSize is < 1 or > 50 ? 20 : pageSize;
 
         var uname = username.Trim().ToLowerInvariant();
-        var target = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username == uname, ct)
+        var target = await _unitOfWork.Users.ReadByUsernameAsync(uname, ct)
             ?? throw new NotFoundException("User", username);
 
-        var baseQuery = _db.Questions.AsNoTracking()
-            .Where(q => q.TargetUserId == target.Id && q.IsVisible && !q.IsDeleted);
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var s = search.Trim();
-            baseQuery = baseQuery.Where(q => q.Content.Contains(s) || (q.Answer != null && q.Answer.Content.Contains(s)));
-        }
-
-        var total = await baseQuery.CountAsync(ct);
-
-        var sorted = sort == QuestionSort.Recent
-            ? baseQuery.OrderByDescending(q => q.CreatedAt)
-            : baseQuery.OrderByDescending(q => q.VoteCount).ThenByDescending(q => q.CreatedAt);
-
-        var projected = await sorted
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(q => new QuestionProjection(
-                q.Id, q.Content, q.IsAnonymous, q.VoteCount, q.CreatedAt, q.IsVisible,
-                q.IsAnonymous ? null : (q.AuthorUserId != null ? q.AuthorUser!.Username : null),
-                q.IsAnonymous ? null : (q.AuthorUserId != null ? q.AuthorUser!.DisplayName : null),
-                viewerIp != null && q.Votes.Any(v => v.IpAddress == viewerIp),
-                q.Answer,
-                q.Answer != null ? q.Answer.ReferencedAnswer : null,
-                q.Answer != null && q.Answer.ReferencedAnswer != null ? q.Answer.ReferencedAnswer.QuestionId : (Guid?)null,
-                q.Answer != null && q.Answer.ReferencedAnswer != null ? q.Answer.ReferencedAnswer.Question!.Content : null,
-                q.FollowUps.OrderBy(f => f.CreatedAt).ToList()))
-            .ToListAsync(ct);
-
-        var dtos = projected.Select(MapToDto).ToList();
-        return new PagedResult<QuestionDto> { Items = dtos, Page = page, PageSize = pageSize, TotalCount = total };
+        var result = await _unitOfWork.Questions.ReadPublicFeedAsync(target.Id, page, pageSize, viewerIp,
+            sort == QuestionSort.Recent, search, ct);
+        var dtos = result.Items.Select(MapToDto).ToList();
+        return new PagedResult<QuestionDto> { Items = dtos, Page = page, PageSize = pageSize, TotalCount = result.TotalCount };
     }
 
     public async Task<QuestionDto> GetQuestionDetailAsync(Guid id, string? viewerIp, CancellationToken ct = default)
     {
-        var q = await _db.Questions.AsNoTracking()
-            .Include(x => x.Answer)!.ThenInclude(a => a!.ReferencedAnswer)!.ThenInclude(r => r!.Question)
-            .Include(x => x.AuthorUser)
-            .Include(x => x.Votes)
-            .Include(x => x.FollowUps)
-            .FirstOrDefaultAsync(x => x.Id == id && x.IsVisible && !x.IsDeleted, ct)
+        var projection = await _unitOfWork.Questions.ReadPublicDetailAsync(id, viewerIp, ct)
             ?? throw new NotFoundException("Question", id);
-
-        var projection = new QuestionProjection(
-            q.Id, q.Content, q.IsAnonymous, q.VoteCount, q.CreatedAt, q.IsVisible,
-            q.IsAnonymous ? null : q.AuthorUser?.Username,
-            q.IsAnonymous ? null : q.AuthorUser?.DisplayName,
-            viewerIp != null && q.Votes.Any(v => v.IpAddress == viewerIp),
-            q.Answer,
-            q.Answer?.ReferencedAnswer,
-            q.Answer?.ReferencedAnswer?.QuestionId,
-            q.Answer?.ReferencedAnswer?.Question?.Content,
-            q.FollowUps.OrderBy(f => f.CreatedAt).ToList());
 
         return MapToDto(projection);
     }
@@ -141,37 +92,15 @@ public class QuestionService
         page = page < 1 ? 1 : page;
         pageSize = pageSize is < 1 or > 50 ? 20 : pageSize;
 
-        var baseQuery = _db.Questions.AsNoTracking()
-            .Where(q => q.TargetUserId == ownerId && !q.IsDeleted);
-
-        var total = await baseQuery.CountAsync(ct);
-
-        var sorted = sort == QuestionSort.Recent
-            ? baseQuery.OrderByDescending(q => q.CreatedAt)
-            : baseQuery.OrderByDescending(q => q.VoteCount).ThenByDescending(q => q.CreatedAt);
-
-        var projected = await sorted
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(q => new QuestionProjection(
-                q.Id, q.Content, q.IsAnonymous, q.VoteCount, q.CreatedAt, q.IsVisible,
-                q.IsAnonymous ? null : (q.AuthorUserId != null ? q.AuthorUser!.Username : null),
-                q.IsAnonymous ? null : (q.AuthorUserId != null ? q.AuthorUser!.DisplayName : null),
-                false,
-                q.Answer,
-                q.Answer != null ? q.Answer.ReferencedAnswer : null,
-                q.Answer != null && q.Answer.ReferencedAnswer != null ? q.Answer.ReferencedAnswer.QuestionId : (Guid?)null,
-                q.Answer != null && q.Answer.ReferencedAnswer != null ? q.Answer.ReferencedAnswer.Question!.Content : null,
-                q.FollowUps.OrderBy(f => f.CreatedAt).ToList()))
-            .ToListAsync(ct);
-
-        var dtos = projected.Select(MapToDto).ToList();
-        return new PagedResult<QuestionDto> { Items = dtos, Page = page, PageSize = pageSize, TotalCount = total };
+        var result = await _unitOfWork.Questions.ReadOwnerFeedAsync(ownerId, page, pageSize,
+            sort == QuestionSort.Recent, ct);
+        var dtos = result.Items.Select(MapToDto).ToList();
+        return new PagedResult<QuestionDto> { Items = dtos, Page = page, PageSize = pageSize, TotalCount = result.TotalCount };
     }
 
     private async Task<Question> GetOwnedQuestionAsync(Guid questionId, Guid ownerId, CancellationToken ct)
     {
-        var q = await _db.Questions.FirstOrDefaultAsync(x => x.Id == questionId, ct)
+        var q = await _unitOfWork.Questions.GetByIdAsync(questionId, ct)
             ?? throw new NotFoundException("Question", questionId);
 
         if (q.TargetUserId != ownerId)
@@ -184,14 +113,14 @@ public class QuestionService
     {
         var q = await GetOwnedQuestionAsync(questionId, ownerId, ct);
         q.IsVisible = false;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task UnhideQuestionAsync(Guid questionId, Guid ownerId, CancellationToken ct = default)
     {
         var q = await GetOwnedQuestionAsync(questionId, ownerId, ct);
         q.IsVisible = true;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task DeleteQuestionAsync(Guid questionId, Guid ownerId, CancellationToken ct = default)
@@ -199,12 +128,12 @@ public class QuestionService
         var q = await GetOwnedQuestionAsync(questionId, ownerId, ct);
         q.IsDeleted = true;
         q.IsVisible = false;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task AnswerQuestionAsync(Guid questionId, Guid ownerId, SubmitAnswerRequest request, CancellationToken ct = default)
     {
-        var q = await _db.Questions.Include(x => x.Answer).FirstOrDefaultAsync(x => x.Id == questionId, ct)
+        var q = await _unitOfWork.Questions.FindWithAnswerAsync(questionId, ct)
             ?? throw new NotFoundException("Question", questionId);
 
         if (q.TargetUserId != ownerId)
@@ -220,15 +149,14 @@ public class QuestionService
 
         if (request.ReferencedAnswerId is { } refId)
         {
-            var validReference = await _db.Answers.AsNoTracking()
-                .AnyAsync(a => a.Id == refId && a.Question!.TargetUserId == ownerId, ct);
+            var validReference = await _unitOfWork.Answers.IsOwnedByAsync(refId, ownerId, ct);
             if (!validReference)
                 throw new ValidationException("You can only reference one of your own previous answers.");
         }
 
         if (q.Answer is null)
         {
-            _db.Answers.Add(new Answer
+            _unitOfWork.Answers.Add(new Answer
             {
                 QuestionId = q.Id,
                 Content = content,
@@ -246,24 +174,13 @@ public class QuestionService
             q.Answer.UpdatedAt = DateTime.UtcNow;
         }
 
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task<List<MyAnswerSummaryDto>> GetMyAnswersAsync(Guid ownerId, string? search, CancellationToken ct = default)
     {
-        var query = _db.Answers.AsNoTracking().Where(a => a.Question!.TargetUserId == ownerId);
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var s = search.Trim();
-            query = query.Where(a => a.Content.Contains(s) || a.Question!.Content.Contains(s));
-        }
-
-        return await query
-            .OrderByDescending(a => a.CreatedAt)
-            .Take(20)
-            .Select(a => new MyAnswerSummaryDto(a.Id, a.QuestionId, a.Question!.Content, a.Content))
-            .ToListAsync(ct);
+        var answers = await _unitOfWork.Answers.ReadOwnedSummariesAsync(ownerId, search, ct);
+        return answers.Select(a => new MyAnswerSummaryDto(a.Id, a.QuestionId, a.QuestionContent, a.AnswerContent)).ToList();
     }
 
     public async Task<FollowUpDto> SubmitFollowUpAsync(Guid questionId, SubmitFollowUpRequest request, CancellationToken ct = default)
@@ -274,13 +191,13 @@ public class QuestionService
         if (content.Length > MaxFollowUpLength)
             throw new ValidationException($"Follow-up must be {MaxFollowUpLength} characters or fewer.");
 
-        var exists = await _db.Questions.AnyAsync(q => q.Id == questionId && q.IsVisible && !q.IsDeleted, ct);
+        var exists = await _unitOfWork.Questions.IsPublicAsync(questionId, ct);
         if (!exists)
             throw new NotFoundException("Question", questionId);
 
         var followUp = new QuestionFollowUp { QuestionId = questionId, Content = content };
-        _db.QuestionFollowUps.Add(followUp);
-        await _db.SaveChangesAsync(ct);
+        _unitOfWork.QuestionFollowUps.Add(followUp);
+        await _unitOfWork.CommitAsync(ct);
 
         return new FollowUpDto(followUp.Id, followUp.Content, followUp.CreatedAt);
     }
@@ -288,9 +205,11 @@ public class QuestionService
     public async Task<string> UploadAnswerImageAsync(Stream content, string fileName, string contentType, CancellationToken ct = default)
         => await _storage.UploadAsync(content, fileName, contentType, ct);
 
+    public string GetShareTargetUrl(Guid id) => $"{_frontendOrigin.GetOrigin().TrimEnd('/')}/q/{id}";
+
     // ---------------- Mapping ----------------
 
-    private QuestionDto MapToDto(QuestionProjection q)
+    private QuestionDto MapToDto(QuestionReadModel q)
     {
         var answer = q.Answer;
 

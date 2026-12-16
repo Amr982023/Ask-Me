@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, getErrorMessage } from "../api/client";
+import { getErrorMessage, votesApi } from "../api";
 
 interface Props {
   questionId: string;
@@ -25,10 +25,10 @@ export default function VoteButton({ questionId, initialCount, initialHasVoted }
     setHasVoted(!wasVoted);
 
     try {
-      const { data } = wasVoted
-        ? await api.delete(`/questions/${questionId}/vote`)
-        : await api.post(`/questions/${questionId}/vote`);
-      setCount(data.voteCount);
+      const voteCount = wasVoted
+        ? await votesApi.unvote(questionId)
+        : await votesApi.vote(questionId);
+      setCount(voteCount);
     } catch (err) {
       setCount((c) => (wasVoted ? c + 1 : c - 1));
       setHasVoted(wasVoted);

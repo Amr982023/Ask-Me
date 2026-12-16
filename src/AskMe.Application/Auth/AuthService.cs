@@ -1,15 +1,16 @@
-using System.Security.Cryptography;
 using AskMe.Application.Common.Exceptions;
 using AskMe.Application.Common.Interfaces;
+using AskMe.Application.Services.Interfaces;
 using AskMe.Domain.Entities;
 using AskMe.Domain.Enums;
-using Microsoft.EntityFrameworkCore;
+using AskMe.Domain.Persistence;
+using System.Security.Cryptography;
 
 namespace AskMe.Application.Auth;
 
-public class AuthService
+public class AuthService : IAuthService
 {
-    private readonly IApplicationDbContext _db;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordHasher _hasher;
     private readonly IOtpHasher _otpHasher;
     private readonly ITokenService _tokens;
@@ -24,7 +25,7 @@ public class AuthService
     private static readonly TimeSpan MinResendInterval = TimeSpan.FromSeconds(45);
 
     public AuthService(
-        IApplicationDbContext db,
+        IUnitOfWork unitOfWork,
         IPasswordHasher hasher,
         IOtpHasher otpHasher,
         ITokenService tokens,
@@ -33,7 +34,7 @@ public class AuthService
         IFacebookTokenValidator facebookValidator,
         IRequestContextService requestContext)
     {
-        _db = db;
+        _unitOfWork = unitOfWork;
         _hasher = hasher;
         _otpHasher = otpHasher;
         _tokens = tokens;
@@ -60,14 +61,14 @@ public class AuthService
 
         await EnsureIpNotBlockedAsync(ct);
 
-        var taken = await _db.Users.AnyAsync(u => u.Username == username || u.Email == email, ct);
+        var taken = await _unitOfWork.Users.HasUsernameOrEmailAsync(username, email, ct);
         if (taken)
             throw new ValidationException("Username or email is already taken.");
 
         // A repeat registration attempt for the same email overwrites the
         // previous pending row (and is itself subject to the resend cooldown
         // below) rather than creating a duplicate.
-        var existingPending = await _db.PendingRegistrations.FirstOrDefaultAsync(p => p.Email == email, ct);
+        var existingPending = await _unitOfWork.PendingRegistrations.FindByEmailAsync(email, ct);
         if (existingPending is not null)
             EnsureResendAllowed(existingPending.ExpiresAt);
 
@@ -85,7 +86,7 @@ public class AuthService
         }
         else
         {
-            _db.PendingRegistrations.Add(new PendingRegistration
+            _unitOfWork.PendingRegistrations.Add(new PendingRegistration
             {
                 Username = username,
                 Email = email,
@@ -97,7 +98,7 @@ public class AuthService
             });
         }
 
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
         await SendOtpEmailAsync(email, code, "Verify your Ask Me account");
 
         return new RegisterResultDto(email, "Almost done. Check your email for a verification code.");
@@ -108,18 +109,18 @@ public class AuthService
     public async Task<AuthResultDto> VerifyEmailAsync(VerifyEmailRequest request, CancellationToken ct = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var pending = await _db.PendingRegistrations.FirstOrDefaultAsync(p => p.Email == email, ct);
+        var pending = await _unitOfWork.PendingRegistrations.FindByEmailAsync(email, ct);
 
         if (pending is null || pending.ExpiresAt < DateTime.UtcNow || !_otpHasher.Verify(request.Code, pending.CodeHash))
             throw new ValidationException("Invalid or expired code.");
 
         // Final uniqueness check - guards the rare race where someone else
         // claimed the same username/email while this one sat unverified.
-        var stillAvailable = !await _db.Users.AnyAsync(u => u.Username == pending.Username || u.Email == pending.Email, ct);
+        var stillAvailable = !await _unitOfWork.Users.HasUsernameOrEmailAsync(pending.Username, pending.Email, ct);
         if (!stillAvailable)
         {
-            _db.PendingRegistrations.Remove(pending);
-            await _db.SaveChangesAsync(ct);
+            _unitOfWork.PendingRegistrations.Remove(pending);
+            await _unitOfWork.CommitAsync(ct);
             throw new ValidationException("That username or email was just taken. Please register again.");
         }
 
@@ -133,9 +134,9 @@ public class AuthService
             EmailConfirmed = true,
             RegistrationIp = pending.RegistrationIp,
         };
-        _db.Users.Add(user);
-        _db.PendingRegistrations.Remove(pending);
-        await _db.SaveChangesAsync(ct);
+        _unitOfWork.Users.Add(user);
+        _unitOfWork.PendingRegistrations.Remove(pending);
+        await _unitOfWork.CommitAsync(ct);
 
         var (token, expires) = _tokens.GenerateToken(user);
         return new AuthResultDto(token, expires, user.Id, user.Username, user.Role.ToString());
@@ -144,7 +145,7 @@ public class AuthService
     public async Task ResendVerificationAsync(ResendVerificationRequest request, CancellationToken ct = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var pending = await _db.PendingRegistrations.FirstOrDefaultAsync(p => p.Email == email, ct);
+        var pending = await _unitOfWork.PendingRegistrations.FindByEmailAsync(email, ct);
 
         // Same response whether or not a pending registration exists, to
         // avoid leaking which emails are mid-signup.
@@ -155,7 +156,7 @@ public class AuthService
         var code = GenerateCode();
         pending.CodeHash = _otpHasher.Hash(code);
         pending.ExpiresAt = DateTime.UtcNow.Add(OtpLifetime);
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
 
         await SendOtpEmailAsync(email, code, "Verify your Ask Me account");
     }
@@ -165,7 +166,7 @@ public class AuthService
     public async Task<AuthResultDto> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+        var user = await _unitOfWork.Users.FindByEmailAsync(email, ct);
 
         // Same error for "no such user", "wrong password", and "Google/Facebook-only
         // account" - never reveal which one it was (avoids account enumeration).
@@ -184,7 +185,7 @@ public class AuthService
     public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+        var user = await _unitOfWork.Users.FindByEmailAsync(email, ct);
 
         // Same response whether or not the account exists, to avoid leaking
         // which emails are registered.
@@ -195,7 +196,7 @@ public class AuthService
     public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email, ct)
+        var user = await _unitOfWork.Users.FindByEmailAsync(email, ct)
             ?? throw new ValidationException("Invalid or expired code.");
 
         if (request.NewPassword.Length < 8)
@@ -205,7 +206,7 @@ public class AuthService
 
         user.PasswordHash = _hasher.Hash(request.NewPassword);
         user.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     // ---------------- OAuth (Google / Facebook) ----------------
@@ -238,7 +239,7 @@ public class AuthService
     /// account's own address before anything can actually change.
     public async Task RequestPasswordChangeOtpAsync(Guid userId, CancellationToken ct = default)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         await GenerateAndSendOtpAsync(user, OtpPurpose.PasswordChange, "Confirm your Ask Me password change", ct);
@@ -248,7 +249,7 @@ public class AuthService
     /// password - both must check out.
     public async Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         if (request.NewPassword.Length < 8)
@@ -265,7 +266,7 @@ public class AuthService
 
         user.PasswordHash = _hasher.Hash(request.NewPassword);
         user.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     // ---------------- Helpers ----------------
@@ -273,7 +274,7 @@ public class AuthService
     private async Task EnsureIpNotBlockedAsync(CancellationToken ct)
     {
         var ip = _requestContext.IpAddress;
-        var blocked = await _db.BlockedIps.AnyAsync(b => b.IpAddress == ip, ct);
+        var blocked = await _unitOfWork.BlockedIps.ExistsAsync(ip, ct);
         if (blocked)
             throw new ValidationException("Registration is not allowed from this network.");
     }
@@ -283,12 +284,11 @@ public class AuthService
     {
         var email = info.Email.Trim().ToLowerInvariant();
 
-        var user = await _db.Users.FirstOrDefaultAsync(
-            u => u.ExternalProvider == provider && u.ExternalId == info.ProviderUserId, ct);
+        var user = await _unitOfWork.Users.FindByExternalIdAsync(provider, info.ProviderUserId, ct);
 
         if (user is null)
         {
-            user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+            user = await _unitOfWork.Users.FindByEmailAsync(email, ct);
         }
 
         if (user is not null)
@@ -296,7 +296,7 @@ public class AuthService
             user.ExternalProvider = provider;
             user.ExternalId = info.ProviderUserId;
             user.EmailConfirmed = true;
-            await _db.SaveChangesAsync(ct);
+            await _unitOfWork.CommitAsync(ct);
             return user;
         }
 
@@ -316,8 +316,8 @@ public class AuthService
             RegistrationIp = _requestContext.IpAddress,
         };
 
-        _db.Users.Add(user);
-        await _db.SaveChangesAsync(ct);
+        _unitOfWork.Users.Add(user);
+        await _unitOfWork.CommitAsync(ct);
         return user;
     }
 
@@ -329,7 +329,7 @@ public class AuthService
 
         var candidate = baseName;
         var attempt = 0;
-        while (await _db.Users.AnyAsync(u => u.Username == candidate, ct))
+        while (await _unitOfWork.Users.HasUsernameAsync(candidate, ct))
         {
             attempt++;
             candidate = $"{baseName}{RandomNumberGenerator.GetInt32(1000, 9999)}";
@@ -355,39 +355,33 @@ public class AuthService
     /// pending-registration path.
     private async Task GenerateAndSendOtpAsync(User user, OtpPurpose purpose, string subject, CancellationToken ct)
     {
-        var recent = await _db.OtpCodes
-            .Where(o => o.UserId == user.Id && o.Purpose == purpose)
-            .OrderByDescending(o => o.CreatedAt)
-            .FirstOrDefaultAsync(ct);
+        var recent = await _unitOfWork.OtpCodes.FindMostRecentAsync(user.Id, purpose, ct);
         if (recent is not null)
             EnsureResendAllowed(recent.ExpiresAt);
 
         var code = GenerateCode();
-        _db.OtpCodes.Add(new OtpCode
+        _unitOfWork.OtpCodes.Add(new OtpCode
         {
             UserId = user.Id,
             CodeHash = _otpHasher.Hash(code),
             Purpose = purpose,
             ExpiresAt = DateTime.UtcNow.Add(OtpLifetime),
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
 
         await SendOtpEmailAsync(user.Email, code, subject);
     }
 
     private async Task ConsumeOtpOrThrowAsync(Guid userId, OtpPurpose purpose, string code, CancellationToken ct)
     {
-        var candidates = await _db.OtpCodes
-            .Where(o => o.UserId == userId && o.Purpose == purpose && o.ConsumedAt == null && o.ExpiresAt > DateTime.UtcNow)
-            .OrderByDescending(o => o.CreatedAt)
-            .ToListAsync(ct);
+        var candidates = await _unitOfWork.OtpCodes.FindActiveCandidatesAsync(userId, purpose, ct);
 
         var match = candidates.FirstOrDefault(o => _otpHasher.Verify(code, o.CodeHash));
         if (match is null)
             throw new ValidationException("Invalid or expired code.");
 
         match.ConsumedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     /// Both PendingRegistration and OtpCode store ExpiresAt but not

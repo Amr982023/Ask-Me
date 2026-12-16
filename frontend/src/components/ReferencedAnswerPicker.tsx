@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/client";
+import { questionsApi } from "../api";
 import type { MyAnswerSummary } from "../types";
 
 export default function ReferencedAnswerPicker({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
@@ -10,7 +10,7 @@ export default function ReferencedAnswerPicker({ value, onChange }: { value: str
 
   useEffect(() => {
     const handler = setTimeout(async () => {
-      const { data } = await api.get<MyAnswerSummary[]>("/me/answers", { params: { search: query || undefined } });
+      const data = await questionsApi.getMyAnswers(query);
       setResults(data);
     }, 250);
     return () => clearTimeout(handler);

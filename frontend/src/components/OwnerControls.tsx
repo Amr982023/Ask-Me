@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api/client";
+import { questionsApi } from "../api";
 import type { QuestionDto } from "../types";
 import AnswerForm from "./AnswerForm";
 
@@ -13,8 +13,8 @@ export default function OwnerControls({ question, onChange }: { question: Questi
   const act = async (action: "hide" | "unhide" | "delete") => {
     setBusy(true);
     try {
-      if (action === "delete") await api.delete(`/questions/${question.id}`);
-      else await api.patch(`/questions/${question.id}/${action}`);
+      if (action === "delete") await questionsApi.remove(question.id);
+      else await questionsApi.setHidden(question.id, action);
       onChange();
     } finally {
       setBusy(false);

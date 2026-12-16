@@ -21,4 +21,24 @@ public class Question : BaseEntity
     public QuestionSecurityMetadata? SecurityMetadata { get; set; }
     public ICollection<QuestionVote> Votes { get; set; } = new List<QuestionVote>();
     public ICollection<QuestionFollowUp> FollowUps { get; set; } = new List<QuestionFollowUp>();
+
+    // ---- Domain behavior ----
+
+    public bool IsOwnedBy(Guid userId) => TargetUserId == userId;
+
+    public void Hide() => IsVisible = false;
+
+    public void Unhide() => IsVisible = true;
+
+    // Soft delete: the row (and its audit history) is kept, just hidden everywhere.
+    public void MarkDeleted()
+    {
+        IsDeleted = true;
+        IsVisible = false;
+    }
+
+    public void AddVote() => VoteCount += 1;
+
+    // Never goes below zero, even if a retry/race removes a vote twice.
+    public void RemoveVote() => VoteCount = Math.Max(0, VoteCount - 1);
 }

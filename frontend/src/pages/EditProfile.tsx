@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { api, getErrorMessage } from "../api/client";
+import { authApi, getErrorMessage, usersApi } from "../api";
 import Avatar from "../components/Avatar";
 import { useCountdown } from "../hooks/useCountdown";
 
@@ -38,7 +38,7 @@ function ChangePasswordCard({ hasPassword }: { hasPassword: boolean }) {
     setError(null);
     setSendBusy(true);
     try {
-      await api.post("/auth/request-password-change-otp");
+      await authApi.requestPasswordChangeOtp();
       setCodeSent(true);
       start();
     } catch (err) {
@@ -53,7 +53,7 @@ function ChangePasswordCard({ hasPassword }: { hasPassword: boolean }) {
     setSendBusy(true);
     setError(null);
     try {
-      await api.post("/auth/request-password-change-otp");
+      await authApi.requestPasswordChangeOtp();
       start();
     } catch (err) {
       setError(getErrorMessage(err));
@@ -67,7 +67,7 @@ function ChangePasswordCard({ hasPassword }: { hasPassword: boolean }) {
     setError(null);
     setConfirmBusy(true);
     try {
-      await api.post("/auth/change-password", {
+      await authApi.changePassword({
         currentPassword: hasPassword ? currentPassword : undefined,
         newPassword,
         code,
@@ -187,11 +187,9 @@ export default function EditProfile() {
     setBusy(true);
     try {
       if (file) {
-        const form = new FormData();
-        form.append("file", file);
-        await api.post("/users/me/profile-image", form, { headers: { "Content-Type": "multipart/form-data" } });
+        await usersApi.uploadProfileImage(file);
       }
-      await api.put("/users/me", { username, displayName, bio, aboutMe, ...social });
+      await usersApi.updateMe({ username, displayName, bio, aboutMe, ...social });
       await refreshMe();
       setSaved(true);
       setTimeout(() => navigate(`/u/${username}`), 800);

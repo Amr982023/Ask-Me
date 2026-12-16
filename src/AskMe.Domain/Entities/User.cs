@@ -41,4 +41,23 @@ public class User : BaseEntity
 
     public ICollection<Question> QuestionsReceived { get; set; } = new List<Question>();
     public ICollection<Question> QuestionsAuthored { get; set; } = new List<Question>();
+
+    // ---- Domain behavior ----
+
+    public bool IsAdmin => Role == UserRole.Admin;
+
+    public void SetPasswordHash(string passwordHash)
+    {
+        PasswordHash = passwordHash;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    // Links this account to a Google/Facebook identity. The provider has
+    // already verified the email, so the account is confirmed as well.
+    public void LinkExternalIdentity(string provider, string externalId)
+    {
+        ExternalProvider = provider;
+        ExternalId = externalId;
+        EmailConfirmed = true;
+    }
 }

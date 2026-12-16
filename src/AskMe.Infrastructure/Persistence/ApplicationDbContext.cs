@@ -1,10 +1,9 @@
-using AskMe.Application.Common.Interfaces;
 using AskMe.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace AskMe.Infrastructure.Persistence;
 
-public class ApplicationDbContext : DbContext, IApplicationDbContext
+public class ApplicationDbContext : DbContext
 {
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options) { }
 
@@ -19,7 +18,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<BlockedIp> BlockedIps => Set<BlockedIp>();
     public DbSet<QuestionFollowUp> QuestionFollowUps => Set<QuestionFollowUp>();
 
-    // Not exposed via IApplicationDbContext on purpose - image storage is an
+    // Not exposed via the Unit of Work on purpose - image storage is an
     // Infrastructure concern (PostgresImageStorageService), never touched by
     // Application-layer use-case services.
     public DbSet<StoredImage> StoredImages => Set<StoredImage>();

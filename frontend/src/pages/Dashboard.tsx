@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { api } from "../api/client";
+import { questionsApi } from "../api";
 import type { PagedResult, QuestionDto, QuestionSort } from "../types";
 import OwnerControls from "../components/OwnerControls";
 
@@ -46,7 +46,7 @@ export default function Dashboard() {
   const load = async (p: number, s: QuestionSort) => {
     setLoading(true);
     try {
-      const { data } = await api.get<PagedResult<QuestionDto>>("/me/questions", { params: { page: p, pageSize: 15, sort: s } });
+      const data = await questionsApi.getMyQuestions(p, 15, s);
       setFeed(data);
     } finally {
       setLoading(false);

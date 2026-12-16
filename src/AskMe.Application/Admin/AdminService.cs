@@ -1,89 +1,79 @@
 using AskMe.Application.Common.Exceptions;
 using AskMe.Application.Common.Interfaces;
 using AskMe.Application.Common.Models;
+using AskMe.Application.Services.Interfaces;
 using AskMe.Domain.Entities;
 using AskMe.Domain.Enums;
-using Microsoft.EntityFrameworkCore;
+using AskMe.Domain.Persistence;
 
 namespace AskMe.Application.Admin;
 
 // Every method here assumes the caller has already been verified as Admin at
 // the API layer (via [Authorize(Roles = "Admin")]) - this service additionally
 // writes an audit entry for every sensitive action or view, per requirement.
-public class AdminService
+public class AdminService : IAdminService
 {
-    private readonly IApplicationDbContext _db;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public AdminService(IApplicationDbContext db) => _db = db;
+    public AdminService(IUnitOfWork unitOfWork) => _unitOfWork = unitOfWork;
 
     public async Task<PagedResult<AdminQuestionDto>> GetAllQuestionsAsync(int page, int pageSize, CancellationToken ct = default)
     {
         page = page < 1 ? 1 : page;
         pageSize = pageSize is < 1 or > 100 ? 20 : pageSize;
 
-        var baseQuery = _db.Questions.AsNoTracking().Include(q => q.TargetUser);
-        var total = await baseQuery.CountAsync(ct);
-
-        var items = await baseQuery
-            .OrderByDescending(q => q.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(q => new AdminQuestionDto(
-                q.Id, q.TargetUser!.Username, q.Content, q.IsAnonymous,
-                q.IsVisible, q.IsDeleted, q.VoteCount, q.CreatedAt))
-            .ToListAsync(ct);
-
-        return new PagedResult<AdminQuestionDto> { Items = items, Page = page, PageSize = pageSize, TotalCount = total };
+        var result = await _unitOfWork.Questions.ReadAdminPageAsync(page, pageSize, ct);
+        var items = result.Items.Select(q => new AdminQuestionDto(q.Id, q.TargetUsername, q.Content,
+            q.IsAnonymous, q.IsVisible, q.IsDeleted, q.VoteCount, q.CreatedAt)).ToList();
+        return new PagedResult<AdminQuestionDto> { Items = items, Page = page, PageSize = pageSize, TotalCount = result.TotalCount };
     }
 
     public async Task SetVisibilityAsync(Guid adminId, Guid questionId, bool isVisible, CancellationToken ct = default)
     {
-        var q = await _db.Questions.FirstOrDefaultAsync(x => x.Id == questionId, ct)
+        var q = await _unitOfWork.Questions.GetByIdAsync(questionId, ct)
             ?? throw new NotFoundException("Question", questionId);
 
         q.IsVisible = isVisible;
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             QuestionId = questionId,
             Action = isVisible ? SecurityAction.UnhideQuestion : SecurityAction.HideQuestion,
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task DeleteAsync(Guid adminId, Guid questionId, CancellationToken ct = default)
     {
-        var q = await _db.Questions.FirstOrDefaultAsync(x => x.Id == questionId, ct)
+        var q = await _unitOfWork.Questions.GetByIdAsync(questionId, ct)
             ?? throw new NotFoundException("Question", questionId);
 
         q.IsDeleted = true;
         q.IsVisible = false;
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             QuestionId = questionId,
             Action = SecurityAction.DeleteQuestion,
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     /// The one place in the whole system that returns SourceIp/UserAgent -
     /// never reachable from public or profile-owner endpoints. Recording the
-    /// audit entry is mandatory and happens atomically with the read being
-    /// "granted" (same SaveChanges), so every access is provably logged.
+    /// audit entry is committed before the metadata is returned.
     public async Task<SecurityMetadataDto> InvestigateAsync(Guid adminId, Guid questionId, CancellationToken ct = default)
     {
-        var metadata = await _db.QuestionSecurityMetadata.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.QuestionId == questionId, ct)
+        var metadata = await _unitOfWork.QuestionSecurityMetadata.ReadByQuestionIdAsync(questionId, ct)
             ?? throw new NotFoundException("QuestionSecurityMetadata", questionId);
 
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             QuestionId = questionId,
             Action = SecurityAction.ViewSecurityMetadata,
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
 
         return new SecurityMetadataDto(
             metadata.QuestionId, metadata.SourceIp, metadata.UserAgent,
@@ -94,34 +84,20 @@ public class AdminService
     {
         var since = DateTime.UtcNow.AddDays(-7);
         return new PlatformStatsDto(
-            await _db.Users.CountAsync(ct),
-            await _db.Questions.CountAsync(q => !q.IsDeleted, ct),
-            await _db.Answers.CountAsync(ct),
-            await _db.Questions.CountAsync(q => !q.IsVisible && !q.IsDeleted, ct),
-            await _db.Questions.CountAsync(q => q.CreatedAt >= since && !q.IsDeleted, ct));
+            await _unitOfWork.Users.CountAsync(ct),
+            await _unitOfWork.Questions.CountNotDeletedAsync(ct),
+            await _unitOfWork.Answers.CountAsync(ct),
+            await _unitOfWork.Questions.CountHiddenNotDeletedAsync(ct),
+            await _unitOfWork.Questions.CountRecentNotDeletedAsync(since, ct));
     }
 
     // ---------------- User management ----------------
 
     public async Task<List<AdminUserDto>> GetUsersAsync(string? search, CancellationToken ct = default)
     {
-        var query = _db.Users.AsNoTracking().AsQueryable();
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var s = search.Trim().ToLowerInvariant();
-            query = query.Where(u => u.Username.Contains(s) || u.Email.Contains(s));
-        }
-
-        var users = await query.OrderByDescending(u => u.CreatedAt).Take(100).ToListAsync(ct);
+        var users = await _unitOfWork.Users.ReadAdminListAsync(search, ct);
         var userIds = users.Select(u => u.Id).ToList();
-
-        var questionCounts = await _db.Questions
-            .Where(q => userIds.Contains(q.TargetUserId) && !q.IsDeleted)
-            .GroupBy(q => q.TargetUserId)
-            .Select(g => new { UserId = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
-        var countsByUser = questionCounts.ToDictionary(x => x.UserId, x => x.Count);
+        var countsByUser = await _unitOfWork.Questions.CountByTargetUserAsync(userIds, ct);
 
         return users.Select(u => new AdminUserDto(
             u.Id, u.Username, u.DisplayName, u.Email, u.Role.ToString(),
@@ -135,29 +111,27 @@ public class AdminService
     /// author link set to null (SetNull), same as any other account deletion.
     public async Task DeleteUserAsync(Guid adminId, Guid userId, CancellationToken ct = default)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         if (user.Role == UserRole.Admin)
             throw new ValidationException("Admin accounts can't be deleted from this panel.");
 
-        _db.Users.Remove(user);
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.Users.Remove(user);
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             Action = SecurityAction.DeleteUser,
             Notes = $"Deleted user '{user.Username}' ({user.Id})",
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     // ---------------- IP blocking ----------------
 
     public async Task<List<BlockedIpDto>> GetBlockedIpsAsync(CancellationToken ct = default)
     {
-        var blocked = await _db.BlockedIps.AsNoTracking()
-            .OrderByDescending(b => b.CreatedAt)
-            .ToListAsync(ct);
+        var blocked = await _unitOfWork.BlockedIps.ReadAllNewestFirstAsync(ct);
         return blocked.Select(b => new BlockedIpDto(b.Id, b.IpAddress, b.Reason, b.CreatedAt)).ToList();
     }
 
@@ -167,31 +141,31 @@ public class AdminService
         if (string.IsNullOrEmpty(ip))
             throw new ValidationException("An IP address is required.");
 
-        var alreadyBlocked = await _db.BlockedIps.AnyAsync(b => b.IpAddress == ip, ct);
+        var alreadyBlocked = await _unitOfWork.BlockedIps.ExistsAsync(ip, ct);
         if (alreadyBlocked) return;
 
-        _db.BlockedIps.Add(new BlockedIp { IpAddress = ip, Reason = request.Reason, BlockedByAdminId = adminId });
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.BlockedIps.Add(new BlockedIp { IpAddress = ip, Reason = request.Reason, BlockedByAdminId = adminId });
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             Action = SecurityAction.BlockIp,
             Notes = $"Blocked IP {ip}",
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     public async Task UnblockIpAsync(Guid adminId, Guid blockedIpId, CancellationToken ct = default)
     {
-        var entry = await _db.BlockedIps.FirstOrDefaultAsync(b => b.Id == blockedIpId, ct)
+        var entry = await _unitOfWork.BlockedIps.GetByIdAsync(blockedIpId, ct)
             ?? throw new NotFoundException("BlockedIp", blockedIpId);
 
-        _db.BlockedIps.Remove(entry);
-        _db.SecurityAuditLogs.Add(new SecurityAuditLog
+        _unitOfWork.BlockedIps.Remove(entry);
+        _unitOfWork.SecurityAuditLogs.Add(new SecurityAuditLog
         {
             AdminUserId = adminId,
             Action = SecurityAction.UnblockIp,
             Notes = $"Unblocked IP {entry.IpAddress}",
         });
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 }

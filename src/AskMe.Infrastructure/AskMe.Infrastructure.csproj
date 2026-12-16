@@ -30,6 +30,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<ProjectReference Include="..\AskMe.Domain\AskMe.Domain.csproj" />
 		<ProjectReference Include="..\AskMe.Application\AskMe.Application.csproj" />
 	</ItemGroup>
 </Project>

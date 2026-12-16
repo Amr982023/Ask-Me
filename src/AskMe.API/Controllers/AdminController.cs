@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AskMe.Application.Admin;
+using AskMe.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,9 +13,9 @@ namespace AskMe.API.Controllers;
 [Authorize(Roles = "Admin")]
 public class AdminController : ControllerBase
 {
-    private readonly AdminService _adminService;
+    private readonly IAdminService _adminService;
 
-    public AdminController(AdminService adminService) => _adminService = adminService;
+    public AdminController(IAdminService adminService) => _adminService = adminService;
 
     private Guid CurrentAdminId() => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 

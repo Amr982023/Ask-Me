@@ -3,6 +3,7 @@ using AskMe.API.Middleware;
 using AskMe.Application.Admin;
 using AskMe.Application.Auth;
 using AskMe.Application.Questions;
+using AskMe.Application.Services.Interfaces;
 using AskMe.Application.Users;
 using AskMe.Application.Votes;
 using AskMe.Infrastructure;
@@ -45,10 +46,15 @@ builder.Services.AddInfrastructure(builder.Configuration);
 // Application-layer use-case services registered directly (no MediatR - kept
 // simple and explicit for an MVP-scale codebase).
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<IAuthService>(sp => sp.GetRequiredService<AuthService>());
 builder.Services.AddScoped<UserService>();
+builder.Services.AddScoped<IUserService>(sp => sp.GetRequiredService<UserService>());
 builder.Services.AddScoped<QuestionService>();
+builder.Services.AddScoped<IQuestionService>(sp => sp.GetRequiredService<QuestionService>());
 builder.Services.AddScoped<VoteService>();
+builder.Services.AddScoped<IVoteService>(sp => sp.GetRequiredService<VoteService>());
 builder.Services.AddScoped<AdminService>();
+builder.Services.AddScoped<IAdminService>(sp => sp.GetRequiredService<AdminService>());
 
 // ---- Authentication ----
 var jwtSecret = builder.Configuration["Jwt:Secret"]

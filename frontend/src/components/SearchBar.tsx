@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { usersApi } from "../api";
 import type { SearchResult } from "../types";
 
 export default function SearchBar() {
@@ -17,7 +17,7 @@ export default function SearchBar() {
         return;
       }
       try {
-        const { data } = await api.get<SearchResult[]>("/users/search", { params: { query } });
+        const data = await usersApi.search(query);
         setResults(data);
       } catch {
         setResults([]);

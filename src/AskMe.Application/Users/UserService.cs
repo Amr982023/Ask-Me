@@ -1,32 +1,28 @@
 using AskMe.Application.Common.Exceptions;
 using AskMe.Application.Common.Interfaces;
-using Microsoft.EntityFrameworkCore;
+using AskMe.Application.Services.Interfaces;
+using AskMe.Domain.Persistence;
 
 namespace AskMe.Application.Users;
 
-public class UserService
+public class UserService : IUserService
 {
-    private readonly IApplicationDbContext _db;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IFileStorageService _storage;
 
-    public UserService(IApplicationDbContext db, IFileStorageService storage)
+    public UserService(IUnitOfWork unitOfWork, IFileStorageService storage)
     {
-        _db = db;
+        _unitOfWork = unitOfWork;
         _storage = storage;
     }
 
     public async Task<PublicProfileDto> GetPublicProfileAsync(string username, CancellationToken ct = default)
     {
         var uname = username.Trim().ToLowerInvariant();
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username == uname, ct)
+        var user = await _unitOfWork.Users.ReadByUsernameAsync(uname, ct)
             ?? throw new NotFoundException("User", username);
 
-        var visibleQuestions = _db.Questions.AsNoTracking()
-            .Where(q => q.TargetUserId == user.Id && q.IsVisible && !q.IsDeleted);
-
-        var questionCount = await visibleQuestions.CountAsync(ct);
-        var totalAnswers = await visibleQuestions.CountAsync(q => q.Answer != null, ct);
-        var totalVotes = await visibleQuestions.SumAsync(q => (int?)q.VoteCount, ct) ?? 0;
+        var (questionCount, totalAnswers, totalVotes) = await _unitOfWork.Questions.ReadProfileCountsAsync(user.Id, ct);
 
         return new PublicProfileDto(
             user.Id, user.Username, user.DisplayName, user.Bio, user.AboutMe,
@@ -38,7 +34,7 @@ public class UserService
 
     public async Task<MeDto> GetMeAsync(Guid userId, CancellationToken ct = default)
     {
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.ReadByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         return new MeDto(
@@ -51,7 +47,7 @@ public class UserService
 
     public async Task UpdateProfileAsync(Guid userId, UpdateProfileRequest request, CancellationToken ct = default)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         if (string.IsNullOrWhiteSpace(request.DisplayName))
@@ -65,7 +61,7 @@ public class UserService
             if (!System.Text.RegularExpressions.Regex.IsMatch(newUsername, "^[a-z0-9_]+$"))
                 throw new ValidationException("Username may only contain lowercase letters, numbers and underscores.");
 
-            var taken = await _db.Users.AnyAsync(u => u.Id != userId && u.Username == newUsername, ct);
+            var taken = await _unitOfWork.Users.HasOtherUserWithUsernameAsync(userId, newUsername, ct);
             if (taken)
                 throw new ValidationException("That username is already taken.");
 
@@ -83,7 +79,7 @@ public class UserService
         user.YoutubeUrl = NormalizeUrl(request.YoutubeUrl);
         user.TiktokUrl = NormalizeUrl(request.TiktokUrl);
         user.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
     }
 
     /// Simple prefix/substring username search for the main-page search bar.
@@ -93,12 +89,7 @@ public class UserService
         var q = query.Trim().ToLowerInvariant();
         if (q.Length < 2) return new List<SearchResultDto>();
 
-        var users = await _db.Users.AsNoTracking()
-            .Where(u => u.Username.Contains(q))
-            .OrderBy(u => u.Username.StartsWith(q) ? 0 : 1) // exact-prefix matches first
-            .ThenBy(u => u.Username)
-            .Take(10)
-            .ToListAsync(ct);
+        var users = await _unitOfWork.Users.SearchProfilesAsync(q, ct);
 
         return users.Select(u => new SearchResultDto(
             u.Username, u.DisplayName,
@@ -108,14 +99,14 @@ public class UserService
 
     public async Task UpdateProfileImageAsync(Guid userId, Stream content, string fileName, string contentType, CancellationToken ct = default)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct)
+        var user = await _unitOfWork.Users.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("User", userId);
 
         var oldKey = user.ProfileImageKey;
         var key = await _storage.UploadAsync(content, fileName, contentType, ct);
         user.ProfileImageKey = key;
         user.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await _unitOfWork.CommitAsync(ct);
 
         if (!string.IsNullOrEmpty(oldKey))
             await _storage.DeleteAsync(oldKey, ct);

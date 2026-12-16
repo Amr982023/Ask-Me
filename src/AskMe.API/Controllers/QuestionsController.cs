@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AskMe.Application.Questions;
+using AskMe.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,9 +11,9 @@ namespace AskMe.API.Controllers;
 [Route("api")]
 public class QuestionsController : ControllerBase
 {
-    private readonly QuestionService _questionService;
+    private readonly IQuestionService _questionService;
 
-    public QuestionsController(QuestionService questionService) => _questionService = questionService;
+    public QuestionsController(IQuestionService questionService) => _questionService = questionService;
 
     private Guid? CurrentUserId()
     {

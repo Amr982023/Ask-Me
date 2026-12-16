@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import { api } from "../api/client";
+import { authApi, usersApi } from "../api";
 import type { MeDto, RegisterResultDto } from "../types";
 
 interface AuthContextValue {
@@ -31,7 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const { data } = await api.get<MeDto>("/users/me");
+      const data = await usersApi.getMe();
       setUser(data);
     } catch {
       localStorage.removeItem("askme_token");
@@ -54,40 +54,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Registration no longer logs the user in directly - the account isn't
   // usable until the emailed code is verified via verifyEmail().
   const register = async (username: string, email: string, password: string, displayName: string) => {
-    const { data } = await api.post<RegisterResultDto>("/auth/register", { username, email, password, displayName });
-    return data;
+    return authApi.register(username, email, password, displayName);
   };
 
   const verifyEmail = async (email: string, code: string) => {
-    const { data } = await api.post("/auth/verify-email", { email, code });
+    const data = await authApi.verifyEmail(email, code);
     await storeSession(data.token);
   };
 
   const resendVerification = async (email: string) => {
-    await api.post("/auth/resend-verification", { email });
+    await authApi.resendVerification(email);
   };
 
   const login = async (email: string, password: string) => {
-    const { data } = await api.post("/auth/login", { email, password });
+    const data = await authApi.login(email, password);
     await storeSession(data.token);
   };
 
   const loginWithGoogle = async (idToken: string) => {
-    const { data } = await api.post("/auth/google", { idToken });
+    const data = await authApi.loginWithGoogle(idToken);
     await storeSession(data.token);
   };
 
   const loginWithFacebook = async (accessToken: string) => {
-    const { data } = await api.post("/auth/facebook", { accessToken });
+    const data = await authApi.loginWithFacebook(accessToken);
     await storeSession(data.token);
   };
 
   const forgotPassword = async (email: string) => {
-    await api.post("/auth/forgot-password", { email });
+    await authApi.forgotPassword(email);
   };
 
   const resetPassword = async (email: string, code: string, newPassword: string) => {
-    await api.post("/auth/reset-password", { email, code, newPassword });
+    await authApi.resetPassword(email, code, newPassword);
   };
 
   const logout = () => {

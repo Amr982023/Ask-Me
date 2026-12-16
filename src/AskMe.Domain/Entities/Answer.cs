@@ -19,4 +19,17 @@ public class Answer : BaseEntity
     public Answer? ReferencedAnswer { get; set; }
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    // ---- Domain behavior ----
+
+    // Re-answering replaces the text, but optional extras (image, video,
+    // referenced answer) are kept unless a new value is supplied.
+    public void Update(string content, string? imageKey, string? youtubeUrl, Guid? referencedAnswerId)
+    {
+        Content = content;
+        ImageKey = imageKey ?? ImageKey;
+        YoutubeUrl = youtubeUrl ?? YoutubeUrl;
+        ReferencedAnswerId = referencedAnswerId ?? ReferencedAnswerId;
+        UpdatedAt = DateTime.UtcNow;
+    }
 }

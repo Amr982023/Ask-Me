@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, getErrorMessage } from "../api/client";
+import { getErrorMessage, questionsApi, usersApi } from "../api";
 import type { PagedResult, PublicProfile, QuestionDto, QuestionSort } from "../types";
 import QuestionCard from "../components/QuestionCard";
 import Avatar from "../components/Avatar";
@@ -31,7 +31,7 @@ export default function Profile() {
     setLoading(true);
     setNotFound(false);
     try {
-      const { data } = await api.get<PublicProfile>(`/users/${username}`);
+      const data = await usersApi.getPublicProfile(username!);
       setProfile(data);
     } catch {
       setNotFound(true);
@@ -42,9 +42,7 @@ export default function Profile() {
 
   const loadFeed = async (p: number, s: QuestionSort, q: string) => {
     try {
-      const { data } = await api.get<PagedResult<QuestionDto>>(`/users/${username}/questions`, {
-        params: { page: p, pageSize: 10, sort: s, search: q || undefined },
-      });
+      const data = await questionsApi.getFeed(username!, p, 10, s, q);
       setFeed(data);
     } catch {
       // Feed errors don't block the profile from rendering.
@@ -68,7 +66,7 @@ export default function Profile() {
     setSubmitBusy(true);
     setSubmitError(null);
     try {
-      await api.post(`/users/${username}/questions`, { content: content.trim(), isAnonymous });
+      await questionsApi.submit(username!, content.trim(), isAnonymous);
       setContent("");
       setSubmitted(true);
       setPage(1);

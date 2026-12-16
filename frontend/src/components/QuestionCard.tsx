@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { QuestionDto } from "../types";
-import { api, getErrorMessage } from "../api/client";
+import { getErrorMessage, questionsApi } from "../api";
 import VoteButton from "./VoteButton";
 import OwnerControls from "./OwnerControls";
 
@@ -51,7 +51,7 @@ function FollowUpSection({ questionId, initial }: { questionId: string; initial:
     setBusy(true);
     setError(null);
     try {
-      const { data } = await api.post(`/questions/${questionId}/follow-up`, { content: content.trim() });
+      const data = await questionsApi.submitFollowUp(questionId, content.trim());
       setFollowUps((f) => [...f, data]);
       setContent("");
       setOpen(false);

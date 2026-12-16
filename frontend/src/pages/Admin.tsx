@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/client";
+import { adminApi } from "../api";
 import type { AdminQuestionDto, AdminUserDto, BlockedIpDto, PagedResult, PlatformStatsDto, SecurityMetadataDto } from "../types";
 
 function SecurityPanel({ questionId, onClose }: { questionId: string; onClose: () => void }) {
@@ -9,7 +9,7 @@ function SecurityPanel({ questionId, onClose }: { questionId: string; onClose: (
   useEffect(() => {
     (async () => {
       try {
-        const { data } = await api.get<SecurityMetadataDto>(`/admin/questions/${questionId}/security`);
+        const data = await adminApi.getSecurityMetadata(questionId);
         setData(data);
       } catch {
         setError("Unable to load security metadata.");
@@ -43,19 +43,19 @@ function QuestionsTab() {
   const [investigating, setInvestigating] = useState<string | null>(null);
 
   const load = async (p: number) => {
-    const { data } = await api.get<PagedResult<AdminQuestionDto>>("/admin/questions", { params: { page: p, pageSize: 15 } });
+    const data = await adminApi.getQuestions(p, 15);
     setFeed(data);
   };
 
   useEffect(() => { load(page); }, [page]);
 
   const setVisibility = async (id: string, isVisible: boolean) => {
-    await api.patch(`/admin/questions/${id}/visibility`, null, { params: { isVisible } });
+    await adminApi.setQuestionVisibility(id, isVisible);
     load(page);
   };
 
   const del = async (id: string) => {
-    await api.delete(`/admin/questions/${id}`);
+    await adminApi.deleteQuestion(id);
     load(page);
   };
 
@@ -108,7 +108,7 @@ function UsersTab() {
   const [blockPrompt, setBlockPrompt] = useState<{ ip: string; username: string } | null>(null);
 
   const load = async (q: string) => {
-    const { data } = await api.get<AdminUserDto[]>("/admin/users", { params: { search: q || undefined } });
+    const data = await adminApi.getUsers(q);
     setUsers(data);
   };
 
@@ -121,12 +121,12 @@ function UsersTab() {
 
   const deleteUser = async (id: string, username: string) => {
     if (!confirm(`Delete @${username}? This removes their account and all questions sent to them.`)) return;
-    await api.delete(`/admin/users/${id}`);
+    await adminApi.deleteUser(id);
     load(search);
   };
 
   const blockIp = async (ip: string, reason: string) => {
-    await api.post("/admin/blocked-ips", { ipAddress: ip, reason: reason || undefined });
+    await adminApi.blockIp(ip, reason);
     setBlockPrompt(null);
   };
 
@@ -193,7 +193,7 @@ function BlockedIpsTab() {
   const [reason, setReason] = useState("");
 
   const load = async () => {
-    const { data } = await api.get<BlockedIpDto[]>("/admin/blocked-ips");
+    const data = await adminApi.getBlockedIps();
     setIps(data);
   };
 
@@ -201,14 +201,14 @@ function BlockedIpsTab() {
 
   const add = async () => {
     if (!newIp.trim()) return;
-    await api.post("/admin/blocked-ips", { ipAddress: newIp.trim(), reason: reason || undefined });
+    await adminApi.blockIp(newIp.trim(), reason);
     setNewIp("");
     setReason("");
     load();
   };
 
   const remove = async (id: string) => {
-    await api.delete(`/admin/blocked-ips/${id}`);
+    await adminApi.unblockIp(id);
     load();
   };
 
@@ -240,7 +240,7 @@ export default function Admin() {
   const [tab, setTab] = useState<"questions" | "users" | "blocked-ips">("questions");
 
   useEffect(() => {
-    api.get<PlatformStatsDto>("/admin/stats").then(({ data }) => setStats(data));
+    adminApi.getStats().then((data) => setStats(data));
   }, []);
 
   return (

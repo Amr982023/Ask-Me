@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { api, getErrorMessage } from "../api/client";
+import { getErrorMessage, questionsApi } from "../api";
 import type { QuestionDto } from "../types";
 import ReferencedAnswerPicker from "./ReferencedAnswerPicker";
 
@@ -19,14 +19,9 @@ export default function AnswerForm({ question, onDone }: { question: QuestionDto
     try {
       let imageKey: string | undefined;
       if (file) {
-        const form = new FormData();
-        form.append("file", file);
-        const { data } = await api.post("/questions/answer-image", form, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
-        imageKey = data.imageKey;
+        imageKey = await questionsApi.uploadAnswerImage(file);
       }
-      await api.post(`/questions/${question.id}/answer`, {
+      await questionsApi.answer(question.id, {
         content: content.trim(), imageKey, youtubeUrl: youtubeUrl.trim() || undefined, referencedAnswerId,
       });
       onDone();

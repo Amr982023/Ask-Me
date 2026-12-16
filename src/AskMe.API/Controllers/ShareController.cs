@@ -1,9 +1,9 @@
 using System.Net;
 using AskMe.Application.Common.Exceptions;
 using AskMe.Application.Questions;
+using AskMe.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Configuration;
 
 namespace AskMe.API.Controllers;
 
@@ -19,14 +19,9 @@ namespace AskMe.API.Controllers;
 [AllowAnonymous]
 public class ShareController : ControllerBase
 {
-    private readonly QuestionService _questionService;
-    private readonly IConfiguration _config;
+    private readonly IQuestionService _questionService;
 
-    public ShareController(QuestionService questionService, IConfiguration config)
-    {
-        _questionService = questionService;
-        _config = config;
-    }
+    public ShareController(IQuestionService questionService) => _questionService = questionService;
 
     [HttpGet("{id}")]
     public async Task<ContentResult> Get(Guid id, CancellationToken ct)
@@ -41,8 +36,7 @@ public class ShareController : ControllerBase
             question = null;
         }
 
-        var frontendOrigin = (_config["AllowedFrontendOrigin"] ?? string.Empty).TrimEnd('/');
-        var targetUrl = $"{frontendOrigin}/q/{id}";
+        var targetUrl = _questionService.GetShareTargetUrl(id);
 
         var who = question is null
             ? "Ask Me"

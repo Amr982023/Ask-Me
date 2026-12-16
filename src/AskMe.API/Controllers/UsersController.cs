@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AskMe.Application.Users;
+using AskMe.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,9 +10,9 @@ namespace AskMe.API.Controllers;
 [Route("api/users")]
 public class UsersController : ControllerBase
 {
-    private readonly UserService _userService;
+    private readonly IUserService _userService;
 
-    public UsersController(UserService userService) => _userService = userService;
+    public UsersController(IUserService userService) => _userService = userService;
 
     [HttpGet("{username}")]
     [AllowAnonymous]
