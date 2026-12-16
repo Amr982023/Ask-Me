@@ -1,6 +1,7 @@
+using AskMe.Application.DTOs.Request;
+using AskMe.Application.DTOs.Response;
 using System.Security.Claims;
-using AskMe.Application.Users;
-using AskMe.Application.Services.Interfaces;
+using AskMe.Application.Interfaces.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 

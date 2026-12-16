@@ -23,13 +23,15 @@ Ask Me is a Sarahah/Ask.fm-style platform that enables users to create public pr
 
 ## 🏗️ Architecture
 
+**Approved dependency exception:** `AskMe.API` directly references `AskMe.Infrastructure` only at the composition root (`Program.cs`) to register Infrastructure and run the existing startup migration step. This keeps Visual Studio Web Deploy and startup behavior unchanged. Controllers consume Application service interfaces. Application services use the Domain Unit of Work, while Infrastructure owns EF Core.
+
 The platform follows **Clean Architecture** principles with a **modular monolith** design:
 
 ```
 src/
-├── AskMe.Domain/              # Core entities, domain logic, enums
-├── AskMe.Application/         # Use cases, DTOs, application services
-├── AskMe.Infrastructure/      # EF Core, PostgreSQL, JWT, Cloudflare R2
+├── AskMe.Domain/              # Entities, domain rules, repository interfaces, projections
+├── AskMe.Application/         # Request/response DTOs, service interfaces and implementations
+├── AskMe.Infrastructure/      # EF Core data, repositories, external service adapters
 └── AskMe.API/                 # REST API controllers, middleware
 
 frontend/

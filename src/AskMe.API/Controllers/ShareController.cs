@@ -1,7 +1,7 @@
+using AskMe.Application.DTOs.Response;
 using System.Net;
-using AskMe.Application.Common.Exceptions;
-using AskMe.Application.Questions;
-using AskMe.Application.Services.Interfaces;
+using AskMe.Application.Exceptions;
+using AskMe.Application.Interfaces.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 

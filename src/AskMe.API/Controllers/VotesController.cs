@@ -1,4 +1,4 @@
-using AskMe.Application.Services.Interfaces;
+using AskMe.Application.Interfaces.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;

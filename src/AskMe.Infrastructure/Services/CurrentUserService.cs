@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using AskMe.Application.Common.Interfaces;
+using AskMe.Application.Interfaces;
 using Microsoft.AspNetCore.Http;
 
 namespace AskMe.Infrastructure.Services;
