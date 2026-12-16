@@ -1,10 +1,9 @@
-using AskMe.Application.Common.Interfaces;
-using AskMe.Domain.Persistence;
-using AskMe.Infrastructure.Email;
-using AskMe.Infrastructure.Identity;
+using AskMe.Infrastructure.Helpers;
+using AskMe.Application.Interfaces;
+using AskMe.Domain.Interfaces;
+using AskMe.Infrastructure.Data;
 using AskMe.Infrastructure.Persistence;
 using AskMe.Infrastructure.Services;
-using AskMe.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,7 +18,7 @@ public static class DependencyInjection
             options.UseNpgsql(config.GetConnectionString("DefaultConnection")
                 ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.")));
 
-        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();

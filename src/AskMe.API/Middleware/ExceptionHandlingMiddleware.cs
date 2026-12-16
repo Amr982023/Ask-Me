@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using AskMe.Application.Common.Exceptions;
+using AskMe.Application.Exceptions;
 
 namespace AskMe.API.Middleware;
 

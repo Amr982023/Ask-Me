@@ -1,4 +1,4 @@
-using AskMe.Application.Common.Interfaces;
+using AskMe.Application.Interfaces;
 
 namespace AskMe.Infrastructure.Services;
 
