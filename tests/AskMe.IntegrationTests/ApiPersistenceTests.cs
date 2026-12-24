@@ -183,6 +183,64 @@ public sealed class ApiPersistenceTests : IAsyncLifetime
         Assert.False(await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Questions.AnyAsync());
     }
 
+    [PostgresFact]
+    public async Task Question_detail_returns_every_follow_up_in_order_with_the_viewer_vote_flag()
+    {
+        var owner = new User { Username = "owner", Email = "owner@example.test" };
+        var author = new User { Username = "author", Email = "author@example.test" };
+        var earlier = new Question { TargetUserId = owner.Id, Content = "Earlier question" };
+        var referenced = new Answer { QuestionId = earlier.Id, Content = "Earlier answer" };
+        var question = new Question
+        {
+            TargetUserId = owner.Id, AuthorUserId = author.Id, Content = "Detail", VoteCount = 21,
+        };
+        question.Answer = new Answer { QuestionId = question.Id, Content = "Answer", ReferencedAnswer = referenced };
+        var baseTime = new DateTime(2026, 1, 1, 6, 0, 0, DateTimeKind.Utc);
+        for (var i = 0; i < 5; i++)
+            question.FollowUps.Add(new QuestionFollowUp
+            {
+                QuestionId = question.Id, Content = $"follow-up {i}", CreatedAt = baseTime.AddMinutes(i),
+            });
+        for (var i = 0; i < 21; i++)
+            question.Votes.Add(new QuestionVote { QuestionId = question.Id, IpAddress = $"198.51.100.{i}" });
+
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            work.Users.Add(owner);
+            work.Users.Add(author);
+            work.Questions.Add(earlier);
+            work.Questions.Add(question);
+            await work.CommitAsync(default);
+        }
+
+        async Task<QuestionDto> ReadDetailAsync(string? viewerIp)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/questions/{question.Id}");
+            if (viewerIp is not null) request.Headers.Add("X-Forwarded-For", viewerIp);
+            using var response = await Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return Assert.IsType<QuestionDto>(await response.Content.ReadFromJsonAsync<QuestionDto>());
+        }
+
+        var voted = await ReadDetailAsync("198.51.100.4");
+        Assert.Equal(21, voted.VoteCount);
+        Assert.True(voted.HasVoted);
+        Assert.Equal("author", voted.AuthorUsername);
+        Assert.Equal(Enumerable.Range(0, 5).Select(i => $"follow-up {i}"), voted.FollowUps.Select(f => f.Content));
+        Assert.NotNull(voted.Answer);
+        Assert.Equal("Answer", voted.Answer!.Content);
+        Assert.NotNull(voted.Answer.ReferencedAnswer);
+        Assert.Equal("Earlier answer", voted.Answer.ReferencedAnswer!.AnswerContent);
+        Assert.Equal("Earlier question", voted.Answer.ReferencedAnswer.QuestionContent);
+        Assert.Equal(earlier.Id, voted.Answer.ReferencedAnswer.QuestionId);
+        Assert.Equal(referenced.Id, voted.Answer.ReferencedAnswer.AnswerId);
+
+        var stranger = await ReadDetailAsync("203.0.113.99");
+        Assert.False(stranger.HasVoted);
+        Assert.Equal(5, stranger.FollowUps.Count);
+    }
+
     private async Task SeedAsync(User[] users, Question? question = null)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
