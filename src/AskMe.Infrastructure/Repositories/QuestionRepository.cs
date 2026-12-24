@@ -72,26 +72,29 @@ internal sealed class QuestionRepository(ApplicationDbContext db) : GenericRepos
         return new RepositoryPage<QuestionReadModel>(projected, total);
     }
 
-    public async Task<QuestionReadModel?> ReadPublicDetailAsync(Guid id, string? viewerIp, CancellationToken ct)
+    public async Task<QuestionDetailReadModel?> ReadPublicDetailAsync(Guid id, string? viewerIp, CancellationToken ct)
     {
-        var q = await Entities.AsNoTracking()
-            .Include(x => x.Answer)!.ThenInclude(a => a!.ReferencedAnswer)!.ThenInclude(r => r!.Question)
-            .Include(x => x.AuthorUser)
-            .Include(x => x.Votes)
-            .Include(x => x.FollowUps)
-            .FirstOrDefaultAsync(x => x.Id == id && x.IsVisible && !x.IsDeleted, ct);
-        if (q is null) return null;
-
-        return new QuestionReadModel(
-            q.Id, q.Content, q.IsAnonymous, q.VoteCount, q.CreatedAt, q.IsVisible,
-            q.IsAnonymous ? null : q.AuthorUser?.Username,
-            q.IsAnonymous ? null : q.AuthorUser?.DisplayName,
-            viewerIp != null && q.Votes.Any(v => v.IpAddress == viewerIp),
-            q.Answer,
-            q.Answer?.ReferencedAnswer,
-            q.Answer?.ReferencedAnswer?.QuestionId,
-            q.Answer?.ReferencedAnswer?.Question?.Content,
-            q.FollowUps.OrderBy(f => f.CreatedAt).ToList());
+        // One round trip, and only the fields the response needs. Votes are
+        // reduced to the viewer's own boolean in SQL instead of materializing
+        // every vote row, so a popular question no longer multiplies rows
+        // across Votes x FollowUps the way the previous Include-based read did.
+        return await Entities.AsNoTracking()
+            .Where(x => x.Id == id && x.IsVisible && !x.IsDeleted)
+            .Select(x => new QuestionDetailReadModel(
+                x.Id, x.Content, x.IsAnonymous, x.VoteCount, x.CreatedAt, x.IsVisible,
+                x.IsAnonymous ? null : (x.AuthorUserId != null ? x.AuthorUser!.Username : null),
+                x.IsAnonymous ? null : (x.AuthorUserId != null ? x.AuthorUser!.DisplayName : null),
+                viewerIp != null && x.Votes.Any(v => v.IpAddress == viewerIp),
+                x.Answer == null ? null : new AnswerReadModel(
+                    x.Answer.Id, x.Answer.Content, x.Answer.ImageKey, x.Answer.YoutubeUrl, x.Answer.CreatedAt,
+                    x.Answer.ReferencedAnswer == null ? null : new ReferencedAnswerReadModel(
+                        x.Answer.ReferencedAnswer.Id,
+                        x.Answer.ReferencedAnswer.QuestionId,
+                        x.Answer.ReferencedAnswer.Question!.Content,
+                        x.Answer.ReferencedAnswer.Content)),
+                x.FollowUps.OrderBy(f => f.CreatedAt)
+                    .Select(f => new FollowUpReadModel(f.Id, f.Content, f.CreatedAt)).ToList()))
+            .FirstOrDefaultAsync(ct);
     }
 
     public async Task<RepositoryPage<AdminQuestionReadModel>> ReadAdminPageAsync(int page, int pageSize, CancellationToken ct)

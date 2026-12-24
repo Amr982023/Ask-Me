@@ -86,7 +86,7 @@ public class QuestionService : IQuestionService
         var projection = await _unitOfWork.Questions.ReadPublicDetailAsync(id, viewerIp, ct)
             ?? throw new NotFoundException("Question", id);
 
-        return MapToDto(projection);
+        return MapDetailToDto(projection);
     }
 
     public async Task<PagedResult<QuestionDto>> GetMyQuestionsAsync(
@@ -220,6 +220,26 @@ public class QuestionService : IQuestionService
             q.ReferencedAnswer is null ? null : new ReferencedAnswerDto(
                 q.ReferencedAnswer.Id, q.ReferencedAnswerQuestionId!.Value,
                 q.ReferencedAnswerQuestionContent!, q.ReferencedAnswer.Content)
+        );
+
+        var followUps = q.FollowUps.Select(f => new FollowUpDto(f.Id, f.Content, f.CreatedAt)).ToList();
+
+        return new QuestionDto(
+            q.Id, q.Content, q.IsAnonymous, q.AuthorUsername, q.AuthorDisplayName,
+            q.VoteCount, q.HasVoted, q.CreatedAt, q.IsVisible, answerDto, followUps);
+    }
+
+    private QuestionDto MapDetailToDto(QuestionDetailReadModel q)
+    {
+        AnswerDto? answerDto = q.Answer is null ? null : new AnswerDto(
+            q.Answer.Id,
+            q.Answer.Content,
+            q.Answer.ImageKey is null ? null : _storage.GetPublicUrl(q.Answer.ImageKey),
+            ToYoutubeEmbedUrl(q.Answer.YoutubeUrl),
+            q.Answer.CreatedAt,
+            q.Answer.ReferencedAnswer is null ? null : new ReferencedAnswerDto(
+                q.Answer.ReferencedAnswer.AnswerId, q.Answer.ReferencedAnswer.QuestionId,
+                q.Answer.ReferencedAnswer.QuestionContent!, q.Answer.ReferencedAnswer.AnswerContent)
         );
 
         var followUps = q.FollowUps.Select(f => new FollowUpDto(f.Id, f.Content, f.CreatedAt)).ToList();

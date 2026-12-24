@@ -7,7 +7,7 @@ public interface IQuestionRepository : IGenericRepository<Question>
 {
     Task<RepositoryPage<QuestionReadModel>> ReadPublicFeedAsync(Guid targetId, int page, int pageSize,
         string? viewerIp, bool recentFirst, string? search, CancellationToken ct);
-    Task<QuestionReadModel?> ReadPublicDetailAsync(Guid id, string? viewerIp, CancellationToken ct);
+    Task<QuestionDetailReadModel?> ReadPublicDetailAsync(Guid id, string? viewerIp, CancellationToken ct);
     Task<RepositoryPage<QuestionReadModel>> ReadOwnerFeedAsync(Guid ownerId, int page, int pageSize,
         bool recentFirst, CancellationToken ct);
     Task<Question?> FindPublicAsync(Guid id, CancellationToken ct);

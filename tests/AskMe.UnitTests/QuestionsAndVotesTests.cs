@@ -65,8 +65,8 @@ public class QuestionsAndVotesTests
     public async Task Anonymous_projection_maps_to_response_without_author_fields_filled()
     {
         var id = Guid.NewGuid();
-        _d.Questions.ReadPublicDetailAsync(id, null, default).Returns(new QuestionReadModel(id, "text",
-            true, 0, DateTime.UtcNow, true, null, null, false, null, null, null, null, []));
+        _d.Questions.ReadPublicDetailAsync(id, null, default).Returns(new QuestionDetailReadModel(id, "text",
+            true, 0, DateTime.UtcNow, true, null, null, false, null, []));
         var response = await _d.QuestionsService().GetQuestionDetailAsync(id, null);
         Assert.True(response.IsAnonymous);
         Assert.Null(response.AuthorUsername);
